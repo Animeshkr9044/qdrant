@@ -966,9 +966,11 @@ fn test_congruence(#[case] types: &[IndexType], #[case] deleted: bool) {
                     indices[0]
                         .get_values(point_id as PointOffsetType)
                         .unwrap()
+                        .unwrap()
                         .collect::<BTreeSet<_>>(),
                     index
                         .get_values(point_id as PointOffsetType)
+                        .unwrap()
                         .unwrap()
                         .collect::<BTreeSet<_>>(),
                 );
@@ -1364,4 +1366,29 @@ fn test_block_index_preopen() {
     .unwrap();
     assert!(index.storage.counts_per_hash_block_index.is_none());
     assert!(index.storage.points_map_block_index.is_none());
+}
+
+/// A value read that fails under the on-disk index must surface as an error,
+/// not as a point without values.
+#[test]
+fn test_on_disk_index_reports_unreadable_values() {
+    let (mut builder, temp_dir, _db) = create_builder(IndexType::OnDisk);
+    let payload = json!({ "lon": BERLIN.lon, "lat": BERLIN.lat });
+    ambient::test(|| builder.add_point(0, &[&payload])).unwrap();
+    drop(builder.finalize().unwrap());
+
+    // Keep the header but cut off the per-point ranges and values, so every
+    // per-point read runs past the end of the file.
+    fs_err::OpenOptions::new()
+        .write(true)
+        .open(temp_dir.path().join("point_to_values.bin"))
+        .unwrap()
+        .set_len(4096)
+        .unwrap();
+
+    let index = reload_index(IndexType::OnDisk, &temp_dir, &empty_deleted());
+    let _scope = ambient::test_guard();
+    assert!(index.get_values(0).is_err());
+    assert!(index.values_count(0).is_err());
+    assert!(index.values_is_empty(0).is_err());
 }
